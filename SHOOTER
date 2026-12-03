@@ -1,21 +1,38 @@
---!strict
--- Waseem AEGIS Combat System (GitHub Ready - Aimbot + Magic Bullet + Teammate/Enemy Detection)
+-- Waseem AEGIS Combat Script (Xeno / GitHub Ready)
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
 local LocalPlayer = Players.LocalPlayer
-local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
--- ==========================================
--- 1. الإعدادات
--- ==========================================
+local function getUiParent()
+	local okUi, ui = pcall(function()
+		if type(gethui) == "function" then
+			return gethui()
+		end
+		return nil
+	end)
+	if okUi and ui then
+		return ui
+	end
+
+	local okCore, core = pcall(function()
+		return game:GetService("CoreGui")
+	end)
+	if okCore and core then
+		return core
+	end
+
+	return LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local UiParent = getUiParent()
+
 local CONFIG = {
 	BotFolders = { "Bots", "Enemies", "AI", "Dummies", "NPCs" },
 	ScanInterval = 0.25,
 	AimSmoothness = 0.45,
-	AimKey = Enum.UserInputType.MouseButton2,
 	MaxRayDistance = 2000,
 }
 
@@ -31,10 +48,7 @@ local State = {
 	FovRadius = 165,
 }
 
--- ==========================================
--- 2. تحديد الصاحب (Teammate) والعدو (Enemy)
--- ==========================================
-local function isTeammate(model: Model): boolean
+local function isTeammate(model)
 	local plr = Players:GetPlayerFromCharacter(model)
 	if plr then
 		if plr == LocalPlayer then
@@ -57,33 +71,34 @@ local function isTeammate(model: Model): boolean
 	return false
 end
 
-local function isValidTargetModel(model: Model?): boolean
+local function isValidTargetModel(model)
 	if not model or model == LocalPlayer.Character then
 		return false
 	end
 	local hum = model:FindFirstChildOfClass("Humanoid")
-	local root = model:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local root = model:FindFirstChild("HumanoidRootPart")
 	if not hum or hum.Health <= 0 or not root then
 		return false
 	end
 	return true
 end
 
--- ==========================================
--- 3. واجهة المنيو + دائرة FOV
--- ==========================================
-local oldGui = PlayerGui:FindFirstChild("WaseemAegisGitHubGui")
-if oldGui then
-	oldGui:Destroy()
-end
+-- تنظيف أي واجهة سابقة
+pcall(function()
+	local oldGui = UiParent:FindFirstChild("WaseemAegisXenoGui")
+	if oldGui then
+		oldGui:Destroy()
+	end
+end)
 
 local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "WaseemAegisGitHubGui"
+ScreenGui.Name = "WaseemAegisXenoGui"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.IgnoreGuiInset = true
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-ScreenGui.Parent = PlayerGui
+ScreenGui.Parent = UiParent
 
+-- دائرة FOV دائرية
 local FovCircle = Instance.new("Frame")
 FovCircle.Name = "FovCircle"
 FovCircle.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -99,10 +114,11 @@ FovStroke.Thickness = 2
 FovStroke.Color = Color3.fromRGB(0, 255, 180)
 FovStroke.Transparency = 0.15
 
+-- نافذة المنيو
 local MenuFrame = Instance.new("Frame")
 MenuFrame.Name = "MenuFrame"
 MenuFrame.Size = UDim2.fromOffset(330, 425)
-MenuFrame.Position = UDim2.fromOffset(35, 100)
+MenuFrame.Position = UDim2.fromOffset(40, 110)
 MenuFrame.BackgroundColor3 = Color3.fromRGB(16, 20, 29)
 MenuFrame.BorderSizePixel = 0
 MenuFrame.Active = true
@@ -125,7 +141,7 @@ local list = Instance.new("UIListLayout", MenuFrame)
 list.Padding = UDim.new(0, 7)
 list.SortOrder = Enum.SortOrder.LayoutOrder
 
-local function addLabel(txt: string, order: number, col: Color3?): TextLabel
+local function addLabel(txt, order, col)
 	local l = Instance.new("TextLabel")
 	l.Size = UDim2.new(1, 0, 0, 22)
 	l.BackgroundTransparency = 1
@@ -139,7 +155,7 @@ local function addLabel(txt: string, order: number, col: Color3?): TextLabel
 	return l
 end
 
-local function addToggle(name: string, initial: boolean, order: number, cb: (boolean) -> ()): TextButton
+local function addToggle(name, initial, order, cb)
 	local b = Instance.new("TextButton")
 	b.Size = UDim2.new(1, 0, 0, 32)
 	b.Font = Enum.Font.GothamSemibold
@@ -164,7 +180,7 @@ local function addToggle(name: string, initial: boolean, order: number, cb: (boo
 	return b
 end
 
-addLabel("AEGIS GITHUB COMBAT MENU", 1, Color3.fromRGB(0, 229, 168))
+addLabel("AEGIS XENO MENU", 1, Color3.fromRGB(0, 229, 168))
 local TargetStatusLbl = addLabel("الهدف: لا يوجد", 2, Color3.fromRGB(140, 215, 255))
 
 addToggle("Aimbot سلس وقوي", State.AimbotEnabled, 3, function(v)
@@ -200,26 +216,16 @@ addToggle("دائرة FOV الدائرية", State.ShowFOV, 10, function(v)
 	FovCircle.Visible = v
 end)
 
--- ==========================================
--- 4. تتبع كل الكيانات في الماب
--- ==========================================
+-- تتبع الكيانات
 local VisualContainer = Instance.new("Folder")
 VisualContainer.Name = "AegisVisualContainer"
 VisualContainer.Parent = ScreenGui
 
-type EntityRecord = {
-	model: Model,
-	friend: boolean,
-	highlight: Highlight?,
-	box: BoxHandleAdornment?,
-	tag: BillboardGui?,
-}
+local Entities = {}
+local LockedPart = nil
+local LockedModel = nil
 
-local Entities: { [Model]: EntityRecord } = {}
-local LockedPart: BasePart? = nil
-local LockedModel: Model? = nil
-
-local function removeEntity(model: Model)
+local function removeEntity(model)
 	local rec = Entities[model]
 	if not rec then
 		return
@@ -230,11 +236,11 @@ local function removeEntity(model: Model)
 	Entities[model] = nil
 end
 
-local function collectAllInMap(): { Model }
-	local listModels: { Model } = {}
-	local seen: { [Model]: boolean } = {}
+local function collectAllInMap()
+	local listModels = {}
+	local seen = {}
 
-	local function pushModel(m: Model?)
+	local function pushModel(m)
 		if m and not seen[m] and isValidTargetModel(m) then
 			seen[m] = true
 			table.insert(listModels, m)
@@ -267,19 +273,19 @@ local function collectAllInMap(): { Model }
 	return listModels
 end
 
-local function getAimPart(model: Model): BasePart?
-	local head = model:FindFirstChild("Head") :: BasePart?
-	local root = model:FindFirstChild("HumanoidRootPart") :: BasePart?
+local function getAimPart(model)
+	local head = model:FindFirstChild("Head")
+	local root = model:FindFirstChild("HumanoidRootPart")
 	if State.AimHeadOnly then
 		return head or root
 	end
 	return root or head
 end
 
-local function updateRecordVisuals(rec: EntityRecord, isLocked: boolean)
+local function updateRecordVisuals(rec, isLocked)
 	local model = rec.model
-	local root = model:FindFirstChild("HumanoidRootPart") :: BasePart?
-	local head = model:FindFirstChild("Head") :: BasePart?
+	local root = model:FindFirstChild("HumanoidRootPart")
+	local head = model:FindFirstChild("Head")
 
 	if not root or not isValidTargetModel(model) then
 		removeEntity(model)
@@ -294,9 +300,8 @@ local function updateRecordVisuals(rec: EntityRecord, isLocked: boolean)
 		return
 	end
 
-	local color = if isLocked then Color3.fromRGB(0, 255, 255)
-		elseif rec.friend then Color3.fromRGB(45, 220, 110)
-		else Color3.fromRGB(255, 50, 85)
+	local color = isLocked and Color3.fromRGB(0, 255, 255)
+		or (rec.friend and Color3.fromRGB(45, 220, 110) or Color3.fromRGB(255, 50, 85))
 
 	if State.ShowESP then
 		if not rec.highlight then
@@ -352,7 +357,7 @@ local function updateRecordVisuals(rec: EntityRecord, isLocked: boolean)
 
 			rec.tag = bg
 		end
-		local lbl = rec.tag:FindFirstChild("Tag") :: TextLabel?
+		local lbl = rec.tag:FindFirstChild("Tag")
 		if lbl then
 			local sideLabel = rec.friend and "[صاحب]" or "[عدو]"
 			lbl.Text = string.format("%s %s%s", sideLabel, model.Name, isLocked and " [LOCK]" or "")
@@ -364,12 +369,10 @@ local function updateRecordVisuals(rec: EntityRecord, isLocked: boolean)
 	end
 end
 
--- ==========================================
--- 5. Magic Bullet
--- ==========================================
+-- Magic Bullet
 local MagicBullet = {}
 
-function MagicBullet.GetTargetPart(): BasePart?
+function MagicBullet.GetTargetPart()
 	if not State.MagicBulletEnabled then
 		return nil
 	end
@@ -381,7 +384,7 @@ function MagicBullet.GetTargetPart(): BasePart?
 	return nil
 end
 
-function MagicBullet.ResolveDirection(origin: Vector3, defaultDir: Vector3): Vector3
+function MagicBullet.ResolveDirection(origin, defaultDir)
 	local part = MagicBullet.GetTargetPart()
 	if part then
 		local vec = part.Position - origin
@@ -392,21 +395,20 @@ function MagicBullet.ResolveDirection(origin: Vector3, defaultDir: Vector3): Vec
 	return defaultDir.Unit
 end
 
-local envTable = getfenv(0)
-envTable.WaseemMagicBullet = MagicBullet
+pcall(function()
+	local g = (typeof(getgenv) == "function" and getgenv()) or _G
+	g.WaseemMagicBullet = MagicBullet
+end)
 
 pcall(function()
-	local gmt = (getfenv(0) :: any).getrawmetatable
-	local setro = (getfenv(0) :: any).setreadonly
-	local newcc = (getfenv(0) :: any).newcclosure or function(f) return f end
-	local getnm = (getfenv(0) :: any).getnamecallmethod
-	if type(gmt) == "function" and type(setro) == "function" and type(getnm) == "function" then
-		local mt = gmt(game)
+	if type(getrawmetatable) == "function" and type(setreadonly) == "function" and type(getnamecallmethod) == "function" then
+		local mt = getrawmetatable(game)
 		if mt then
-			setro(mt, false)
+			setreadonly(mt, false)
 			local oldNamecall = mt.__namecall
+			local newcc = (type(newcclosure) == "function" and newcclosure) or function(f) return f end
 			mt.__namecall = newcc(function(self, ...)
-				local method = getnm()
+				local method = getnamecallmethod()
 				if State.MagicBulletEnabled and self == workspace and method == "Raycast" then
 					local args = { ... }
 					local origin = args[1]
@@ -423,19 +425,17 @@ pcall(function()
 				end
 				return oldNamecall(self, ...)
 			end)
-			setro(mt, true)
+			setreadonly(mt, true)
 		end
 	end
 end)
 
--- ==========================================
--- 6. حلقة التحديث والـ Aimbot
--- ==========================================
+-- فحص دوري للكيانات
 task.spawn(function()
 	while true do
 		task.wait(CONFIG.ScanInterval)
 		local found = collectAllInMap()
-		local activeSet: { [Model]: boolean } = {}
+		local activeSet = {}
 
 		for _, model in ipairs(found) do
 			activeSet[model] = true
@@ -462,7 +462,8 @@ task.spawn(function()
 	end
 end)
 
-RunService:BindToRenderStep("WaseemAegisGitHubLoop", Enum.RenderPriority.Camera.Value + 1, function()
+-- حلقة الكاميرا والـ Aimbot
+RunService:BindToRenderStep("WaseemAegisXenoLoop", Enum.RenderPriority.Camera.Value + 1, function()
 	local cam = workspace.CurrentCamera
 	if not cam then
 		return
@@ -472,8 +473,8 @@ RunService:BindToRenderStep("WaseemAegisGitHubLoop", Enum.RenderPriority.Camera.
 	local center = Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5)
 
 	local bestDist = State.FovRadius
-	local bestPart: BasePart? = nil
-	local bestModel: Model? = nil
+	local bestPart = nil
+	local bestModel = nil
 
 	for model, rec in pairs(Entities) do
 		local canLock = (not State.EnemiesOnly) or (not rec.friend)
@@ -503,7 +504,7 @@ RunService:BindToRenderStep("WaseemAegisGitHubLoop", Enum.RenderPriority.Camera.
 		TargetStatusLbl.Text = "الهدف: لا يوجد داخل FOV"
 	end
 
-	local aimActive = UserInputService:IsMouseButtonPressed(CONFIG.AimKey)
+	local aimActive = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
 		or UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
 
 	if State.AimbotEnabled and bestPart and aimActive then
