@@ -1,5 +1,5 @@
 --!strict
--- Waseem AEGIS Combat System (Smooth Aimbot + Magic Bullet + Teammate/Enemy Detection)
+-- Waseem AEGIS Combat System (GitHub Ready - Aimbot + Magic Bullet + Teammate/Enemy Detection)
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -14,8 +14,8 @@ local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 local CONFIG = {
 	BotFolders = { "Bots", "Enemies", "AI", "Dummies", "NPCs" },
 	ScanInterval = 0.25,
-	AimSmoothness = 0.45, -- قيمة بين 0.1 (ناعم) و 1.0 (فوري وقوي)
-	AimKey = Enum.UserInputType.MouseButton2, -- زر الماوس الأيمن للتصويب التلقائي (أو يشتغل مع الإطلاق أيضاً)
+	AimSmoothness = 0.45,
+	AimKey = Enum.UserInputType.MouseButton2,
 	MaxRayDistance = 2000,
 }
 
@@ -24,7 +24,7 @@ local State = {
 	ShowHeads = true,
 	ShowHitboxes = true,
 	ShowFOV = true,
-	EnemiesOnly = true, -- true = استهداف وكشف الأعداء فقط، false = إظهار الكل مع تمييز الصاحب عن العدو
+	EnemiesOnly = true,
 	AimbotEnabled = true,
 	MagicBulletEnabled = true,
 	AimHeadOnly = true,
@@ -32,7 +32,7 @@ local State = {
 }
 
 -- ==========================================
--- 2. تحديد هل الكيان صاحب (Teammate) أم عدو (Enemy)
+-- 2. تحديد الصاحب (Teammate) والعدو (Enemy)
 -- ==========================================
 local function isTeammate(model: Model): boolean
 	local plr = Players:GetPlayerFromCharacter(model)
@@ -57,7 +57,7 @@ local function isTeammate(model: Model): boolean
 	return false
 end
 
-local function isValidTargetModel(model: Model): boolean
+local function isValidTargetModel(model: Model?): boolean
 	if not model or model == LocalPlayer.Character then
 		return false
 	end
@@ -72,19 +72,18 @@ end
 -- ==========================================
 -- 3. واجهة المنيو + دائرة FOV
 -- ==========================================
-local oldGui = PlayerGui:FindFirstChild("WaseemAegisProGui")
+local oldGui = PlayerGui:FindFirstChild("WaseemAegisGitHubGui")
 if oldGui then
 	oldGui:Destroy()
 end
 
 local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "WaseemAegisProGui"
+ScreenGui.Name = "WaseemAegisGitHubGui"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.IgnoreGuiInset = true
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 ScreenGui.Parent = PlayerGui
 
--- دائرة FOV دائرية
 local FovCircle = Instance.new("Frame")
 FovCircle.Name = "FovCircle"
 FovCircle.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -100,7 +99,6 @@ FovStroke.Thickness = 2
 FovStroke.Color = Color3.fromRGB(0, 255, 180)
 FovStroke.Transparency = 0.15
 
--- نافذة التحكم (Menu)
 local MenuFrame = Instance.new("Frame")
 MenuFrame.Name = "MenuFrame"
 MenuFrame.Size = UDim2.fromOffset(330, 425)
@@ -166,7 +164,7 @@ local function addToggle(name: string, initial: boolean, order: number, cb: (boo
 	return b
 end
 
-addLabel("AEGIS PRO COMBAT MENU", 1, Color3.fromRGB(0, 229, 168))
+addLabel("AEGIS GITHUB COMBAT MENU", 1, Color3.fromRGB(0, 229, 168))
 local TargetStatusLbl = addLabel("الهدف: لا يوجد", 2, Color3.fromRGB(140, 215, 255))
 
 addToggle("Aimbot سلس وقوي", State.AimbotEnabled, 3, function(v)
@@ -203,7 +201,7 @@ addToggle("دائرة FOV الدائرية", State.ShowFOV, 10, function(v)
 end)
 
 -- ==========================================
--- 4. تتبع كل من في الماب (لاعبين + بوتات) وتصنيفهم
+-- 4. تتبع كل الكيانات في الماب
 -- ==========================================
 local VisualContainer = Instance.new("Folder")
 VisualContainer.Name = "AegisVisualContainer"
@@ -243,12 +241,10 @@ local function collectAllInMap(): { Model }
 		end
 	end
 
-	-- كل اللاعبين في السيرفر
 	for _, plr in ipairs(Players:GetPlayers()) do
 		pushModel(plr.Character)
 	end
 
-	-- كل المجلدات المعروفة للبوتات/الكيانات
 	for _, folderName in ipairs(CONFIG.BotFolders) do
 		local folder = workspace:FindFirstChild(folderName)
 		if folder then
@@ -260,7 +256,6 @@ local function collectAllInMap(): { Model }
 		end
 	end
 
-	-- أي Model في Workspace يحتوي على Humanoid و Head (يشمل أي بوتات مبعثرة في الماب)
 	for _, child in ipairs(workspace:GetChildren()) do
 		if child:IsA("Model") and not seen[child] then
 			if child:FindFirstChildOfClass("Humanoid") and child:FindFirstChild("Head") then
@@ -370,7 +365,7 @@ local function updateRecordVisuals(rec: EntityRecord, isLocked: boolean)
 end
 
 -- ==========================================
--- 5. Magic Bullet (توجيه الطلقة نحو الهدف في FOV)
+-- 5. Magic Bullet
 -- ==========================================
 local MagicBullet = {}
 
@@ -397,39 +392,44 @@ function MagicBullet.ResolveDirection(origin: Vector3, defaultDir: Vector3): Vec
 	return defaultDir.Unit
 end
 
-_G.WaseemMagicBullet = MagicBullet
+local envTable = getfenv(0)
+envTable.WaseemMagicBullet = MagicBullet
 
--- توجيه Raycast تلقائياً نحو الهدف المقفول عند تفعيل Magic Bullet
-local oldRaycast = workspace.Raycast
 pcall(function()
-	local mt = getrawmetatable(game)
-	if mt and setreadonly then
-		setreadonly(mt, false)
-		local oldNamecall = mt.__namecall
-		mt.__namecall = newcclosure(function(self, ...)
-			local method = getnamecallmethod()
-			if State.MagicBulletEnabled and self == workspace and method == "Raycast" then
-				local args = { ... }
-				local origin = args[1]
-				local direction = args[2]
-				local params = args[3]
-				if typeof(origin) == "Vector3" and typeof(direction) == "Vector3" then
-					local part = MagicBullet.GetTargetPart()
-					if part then
-						local mag = math.max(direction.Magnitude, CONFIG.MaxRayDistance)
-						local newDir = (part.Position - origin).Unit * mag
-						return oldNamecall(self, origin, newDir, params)
+	local gmt = (getfenv(0) :: any).getrawmetatable
+	local setro = (getfenv(0) :: any).setreadonly
+	local newcc = (getfenv(0) :: any).newcclosure or function(f) return f end
+	local getnm = (getfenv(0) :: any).getnamecallmethod
+	if type(gmt) == "function" and type(setro) == "function" and type(getnm) == "function" then
+		local mt = gmt(game)
+		if mt then
+			setro(mt, false)
+			local oldNamecall = mt.__namecall
+			mt.__namecall = newcc(function(self, ...)
+				local method = getnm()
+				if State.MagicBulletEnabled and self == workspace and method == "Raycast" then
+					local args = { ... }
+					local origin = args[1]
+					local direction = args[2]
+					local params = args[3]
+					if typeof(origin) == "Vector3" and typeof(direction) == "Vector3" then
+						local part = MagicBullet.GetTargetPart()
+						if part then
+							local mag = math.max(direction.Magnitude, CONFIG.MaxRayDistance)
+							local newDir = (part.Position - origin).Unit * mag
+							return oldNamecall(self, origin, newDir, params)
+						end
 					end
 				end
-			end
-			return oldNamecall(self, ...)
-		end)
-		setreadonly(mt, true)
+				return oldNamecall(self, ...)
+			end)
+			setro(mt, true)
+		end
 	end
 end)
 
 -- ==========================================
--- 6. تحديث القائمة والهدف والـ Aimbot السلس
+-- 6. حلقة التحديث والـ Aimbot
 -- ==========================================
 task.spawn(function()
 	while true do
@@ -462,7 +462,7 @@ task.spawn(function()
 	end
 end)
 
-RunService:BindToRenderStep("WaseemAegisCombatLoop", Enum.RenderPriority.Camera.Value + 1, function()
+RunService:BindToRenderStep("WaseemAegisGitHubLoop", Enum.RenderPriority.Camera.Value + 1, function()
 	local cam = workspace.CurrentCamera
 	if not cam then
 		return
